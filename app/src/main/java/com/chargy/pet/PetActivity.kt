@@ -30,9 +30,9 @@ import com.chargy.pet.ui.PetView
 /**
  * Full-screen interactive pet activity for Samsung Galaxy Watch.
  *
- * Wakes up with a cheerful "Oiii~!", responds to petting, taps, voice/questions,
+ * Wakes up with a cheerful "Hiii~!", responds to petting, taps, voice/questions,
  * physical watch motion (shake -> dizzy/sick, slow cradle -> lullaby sleep, spin, upside-down),
- * celebrates 100% full charge, and waves "Tchaaau~!" when closing or unplugging.
+ * celebrates 100% full charge, and waves "Byyye~!" when closing or unplugging.
  */
 class PetActivity : Activity(), VoiceListener.Listener, MotionAnalyzer.Listener {
 
@@ -138,7 +138,7 @@ class PetActivity : Activity(), VoiceListener.Listener, MotionAnalyzer.Listener 
 
         requestNeededRuntimePermissions()
 
-        // Signature cheerful "Oiii~!!" greeting on appear!
+        // Signature cheerful "Hiii~!!" greeting on appear!
         petView.rig.triggerWakeUp()
         handler.postDelayed({
             synthesizer.playAppear()

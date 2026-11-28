@@ -7,7 +7,7 @@ if [ ! -f "$APK_PATH" ]; then
 fi
 
 if [ ! -f "$APK_PATH" ]; then
-    echo "Erro: APK nao encontrado. Rode ./gradlew assembleDebug primeiro."
+    echo "Error: APK not found. Run ./gradlew assembleDebug first."
     exit 1
 fi
 
@@ -15,13 +15,13 @@ TARGET_SERIAL=""
 
 if [ "${1:-}" != "" ]; then
     if [[ "$1" == *:* ]]; then
-        echo "Conectando ao Galaxy Watch em $1..."
+        echo "Connecting to Galaxy Watch at $1..."
         adb connect "$1"
     fi
     TARGET_SERIAL="$1"
 fi
 
-# Escolhe automaticamente o relogio online (ignorando entradas 'offline' e preferindo Wear OS)
+# Automatically select an online watch (ignoring 'offline' entries and preferring Wear OS)
 if [ -z "$TARGET_SERIAL" ]; then
     FIRST_ONLINE=""
     WATCH_SERIAL=""
@@ -44,24 +44,24 @@ if [ -z "$TARGET_SERIAL" ]; then
 fi
 
 if [ -z "$TARGET_SERIAL" ]; then
-    echo "Erro: Nenhum dispositivo online encontrado em 'adb devices'."
+    echo "Error: No online device found in 'adb devices'."
     adb devices
     exit 1
 fi
 
-echo "Usando dispositivo: $TARGET_SERIAL"
+echo "Using device: $TARGET_SERIAL"
 
-echo "[1/4] Instalando Chargy com permissoes de microfone e notificacao (-g)..."
+echo "[1/4] Installing Chargy with microphone and notification permissions (-g)..."
 adb -s "$TARGET_SERIAL" install -r -g "$APK_PATH"
 
-echo "[2/4] Liberando sobreposicao de tela (auto-abrir ao colocar no carregador)..."
+echo "[2/4] Granting screen overlay permission (auto-open when placed on charger)..."
 adb -s "$TARGET_SERIAL" shell appops set com.chargy.pet SYSTEM_ALERT_WINDOW allow || true
 
-echo "[3/4] Adicionando excecao de economia de bateria para o monitor do carregador..."
+echo "[3/4] Adding battery optimization exemption for the charger monitor..."
 adb -s "$TARGET_SERIAL" shell cmd deviceidle whitelist +com.chargy.pet >/dev/null 2>&1 || true
 
-echo "[4/4] Acordando o Chargy no relogio..."
+echo "[4/4] Waking up Chargy on the watch..."
 adb -s "$TARGET_SERIAL" shell am start -n com.chargy.pet/.PetActivity
 
 echo ""
-echo "Pronto! Coloque seu Samsung Galaxy Watch no carregador para ver o Chargy despertar sozinho."
+echo "Done! Place your Samsung Galaxy Watch on the charger to watch Chargy wake up automatically."

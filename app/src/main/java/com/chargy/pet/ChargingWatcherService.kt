@@ -201,7 +201,7 @@ class ChargingWatcherService : Service() {
         val notif = Notification.Builder(this, CHANNEL_WAKEUP)
             .setSmallIcon(R.drawable.ic_stat_pet)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText("Carregando...")
+            .setContentText(getString(R.string.charging_notif_text))
             .setCategory(Notification.CATEGORY_CALL)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(false)

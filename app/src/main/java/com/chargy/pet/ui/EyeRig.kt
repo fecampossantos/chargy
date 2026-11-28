@@ -466,7 +466,7 @@ class EyeRig {
                     rightUpperClose.target = 0.42f
                     gazeY.target = 0.12f
                 } else {
-                    // Big cheerful "Oiii~!!" greeting bounce
+                    // Big cheerful "Hiii~!!" greeting bounce
                     leftScaleY.target = 1.25f + humPulse
                     rightScaleY.target = 1.25f + humPulse
                     leftHappyArc.target = 0.56f
@@ -621,7 +621,7 @@ class EyeRig {
             }
 
             Mood.DIZZY_SICK -> {
-                // ENJOADO / TONTO: Queasy green, counter-spinning eyes, mismatched pulsing scales & wavy lids!
+                // DIZZY / QUEASY: Queasy green, counter-spinning eyes, mismatched pulsing scales & wavy lids!
                 val spinAngle = totalTimeSec * 7.8f
                 val fadeOut = ((moodDurationSec - moodTimerSec) / 0.8f).coerceIn(0.15f, 1f)
                 leftSwirlNormX = cos(spinAngle) * 0.065f * fadeOut
@@ -649,7 +649,7 @@ class EyeRig {
             }
 
             Mood.ROCKING_LULLABY -> {
-                // NINAR: Gentle cradle sway with progressively heavier sleepy eyelids!
+                // LULLABY: Gentle cradle sway with progressively heavier sleepy eyelids!
                 val p = rockSleepProgress.coerceIn(0f, 1f)
                 gazeX.target = (rockSwayX * 0.65f).coerceIn(-0.7f, 0.7f)
                 gazeY.target = 0.14f + p * 0.12f
@@ -721,7 +721,7 @@ class EyeRig {
             }
 
             Mood.GOODBYE -> {
-                // Energetic affectionate "Tcha-aaau~!" side-to-side wave!
+                // Energetic affectionate "Bye-byyye~!" side-to-side wave!
                 leftHappyArc.target = 0.74f
                 rightHappyArc.target = 0.74f
                 leftScaleY.target = 1.08f + humPulse

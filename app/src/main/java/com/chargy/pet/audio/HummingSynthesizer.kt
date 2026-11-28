@@ -126,12 +126,12 @@ class HummingSynthesizer {
     }
 
     // =========================================================================
-    // 1. SIGNATURE GREETING ("OIII~!") & FAREWELL ("TCHAAAU~!")
+    // 1. SIGNATURE GREETING ("HIII~!") & FAREWELL ("BYYYE~!")
     // =========================================================================
 
     /**
-     * Unmistakable cheerful "Mm-Oiii~!!" greeting when Chargy appears!
-     * Uses O -> I formant glide so it genuinely sounds like a cute "Oiii~!".
+     * Unmistakable cheerful "Mm-Hiii~!!" greeting when Chargy appears!
+     * Uses O -> I formant glide for a bright, welcoming greeting contour.
      */
     fun playAppear() {
         playPhrase(
@@ -147,7 +147,7 @@ class HummingSynthesizer {
                     dipAfterMs = 32,
                     dipFloor = 0.16f
                 ),
-                // Iconic rising "Oooo-iii~!!"
+                // Iconic rising "Oooo-iii~!!" greeting glide
                 Syllable(
                     startHz = 430f,
                     midHz = 575f,
@@ -178,13 +178,13 @@ class HummingSynthesizer {
     }
 
     /**
-     * Unmistakable affectionate "Tcha-aaau~ / Baa-baaau~" when Chargy disappears!
+     * Unmistakable affectionate "Bye-byyye~ / Baa-byyye~" when Chargy disappears!
      * Uses II->AA->OO->UU formant glide with warm falling pitch contour.
      */
     fun playDisconnectBye() {
         playPhrase(
             listOf(
-                // "Tcha- / Baa-"
+                // "Bye- / Baa-"
                 Syllable(
                     startHz = 540f,
                     midHz = 620f,
@@ -214,7 +214,7 @@ class HummingSynthesizer {
     }
 
     // =========================================================================
-    // 2. CARINHO (PETTING) & TOUCH DIVERSITY
+    // 2. PETTING & TOUCH DIVERSITY
     // =========================================================================
 
     /** 6 distinct warm coos & melodic purrs while stroking the screen */
@@ -282,14 +282,14 @@ class HummingSynthesizer {
         val idx = (tapVariationIdx++) % 6
         val phrase = when (idx) {
             0 -> listOf(Syllable(380f, 540f, 430f, 175, Vowel.HUM, Vowel.II)) // "hm?"
-            1 -> listOf(Syllable(430f, 610f, 510f, 185, Vowel.OO, Vowel.II))  // "oi?"
-            2 -> listOf(Syllable(470f, 390f, 540f, 190, Vowel.UU, Vowel.EE))  // "ué?"
+            1 -> listOf(Syllable(430f, 610f, 510f, 185, Vowel.OO, Vowel.II))  // "oh?"
+            2 -> listOf(Syllable(470f, 390f, 540f, 190, Vowel.UU, Vowel.EE))  // "huh?"
             3 -> listOf(
                 Syllable(410f, 440f, durationMs = 85, startVowel = Vowel.HUM, dipAfterMs = 24, dipFloor = 0.15f),
                 Syllable(520f, 580f, durationMs = 125, startVowel = Vowel.II)  // "m-hm!"
             )
             4 -> listOf(Syllable(560f, 460f, 590f, 165, Vowel.II, Vowel.OO))  // "iii-o!"
-            else -> listOf(Syllable(360f, 590f, 450f, 200, Vowel.UU, Vowel.AA)) // "uá?"
+            else -> listOf(Syllable(360f, 590f, 450f, 200, Vowel.UU, Vowel.AA)) // "wah?"
         }
         playPhrase(phrase, masterGain = 0.94f)
     }
@@ -298,13 +298,13 @@ class HummingSynthesizer {
     fun playEyePoke(isLeftEye: Boolean = true) {
         val shift = if (isLeftEye) 0f else 55f
         val phrase = when (Random.nextInt(4)) {
-            0 -> listOf(Syllable(620f + shift, 420f + shift, 560f + shift, 165, Vowel.UU, Vowel.II)) // "ui!"
+            0 -> listOf(Syllable(620f + shift, 420f + shift, 560f + shift, 165, Vowel.UU, Vowel.II)) // "eep!"
             1 -> listOf(
                 Syllable(550f + shift, 640f + shift, durationMs = 85, startVowel = Vowel.EE, dipAfterMs = 20, dipFloor = 0.12f),
-                Syllable(520f + shift, 410f + shift, durationMs = 120, startVowel = Vowel.AA) // "epa!"
+                Syllable(520f + shift, 410f + shift, durationMs = 120, startVowel = Vowel.AA) // "oops!"
             )
-            2 -> listOf(Syllable(680f + shift, 480f + shift, 630f + shift, 155, Vowel.AA, Vowel.II)) // "ai!"
-            else -> listOf(Syllable(490f + shift, 670f + shift, 590f + shift, 170, Vowel.OO, Vowel.II)) // "oi!"
+            2 -> listOf(Syllable(680f + shift, 480f + shift, 630f + shift, 155, Vowel.AA, Vowel.II)) // "ouch!"
+            else -> listOf(Syllable(490f + shift, 670f + shift, 590f + shift, 170, Vowel.OO, Vowel.II)) // "hey!"
         }
         playPhrase(phrase, masterGain = 0.96f)
     }
@@ -344,7 +344,7 @@ class HummingSynthesizer {
                 Syllable(659f, 680f, 700f, 310, Vowel.AA, Vowel.II, vibratoDepth = 0.020f)
             )
             2 -> listOf(
-                // "Uaaau-iii!"
+                // "Woooah-eee!"
                 Syllable(380f, 680f, 520f, 260, Vowel.UU, Vowel.AA, dipAfterMs = 30, dipFloor = 0.25f),
                 Syllable(680f, 780f, 740f, 240, Vowel.II, Vowel.II, vibratoDepth = 0.020f)
             )
@@ -404,7 +404,7 @@ class HummingSynthesizer {
         )
     }
 
-    /** Gentle cradle lullaby hums ("ninar") when rocking the watch slowly */
+    /** Gentle cradle lullaby hums when rocking the watch slowly */
     fun playLullabyRock(sleepProgress: Float) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastLullabyAtMs < 2100L) return
@@ -449,7 +449,7 @@ class HummingSynthesizer {
         )
     }
 
-    /** Surprised "uôôô-ué?!" when watch is held upside-down */
+    /** Surprised "whoaaa-huh?!" when watch is held upside-down */
     fun playUpsideDownWhoa() {
         playPhrase(
             listOf(
@@ -468,13 +468,13 @@ class HummingSynthesizer {
     fun playReplyToQuestion() {
         val phrase = when (Random.nextInt(6)) {
             0 -> listOf(
-                // "Hmmmm... ah-hã!"
+                // "Hmmmm... uh-huh!"
                 Syllable(330f, 345f, 320f, 270, Vowel.HUM, Vowel.HUM, dipAfterMs = 80, dipFloor = 0.05f),
                 Syllable(410f, 390f, durationMs = 135, startVowel = Vowel.AA, dipAfterMs = 35, dipFloor = 0.15f),
                 Syllable(480f, 590f, 550f, 280, Vowel.AA, Vowel.II, vibratoDepth = 0.018f)
             )
             1 -> listOf(
-                // Quizzical "Uééé~? mm-hm!"
+                // Quizzical "Huuuh~? mm-hm!"
                 Syllable(390f, 640f, 490f, 250, Vowel.UU, Vowel.EE, dipAfterMs = 75, dipFloor = 0.05f),
                 Syllable(460f, 420f, durationMs = 125, startVowel = Vowel.HUM, dipAfterMs = 30, dipFloor = 0.18f),
                 Syllable(510f, 560f, durationMs = 230, startVowel = Vowel.II, vibratoDepth = 0.018f)
@@ -485,13 +485,13 @@ class HummingSynthesizer {
                 Syllable(430f, 670f, 520f, 330, Vowel.OO, Vowel.II, vibratoDepth = 0.020f)
             )
             3 -> listOf(
-                // Playful "Não-não-hm!" / head-shake opinion
+                // Playful "Nuh-uh-hm!" / head-shake opinion
                 Syllable(490f, 450f, durationMs = 120, startVowel = Vowel.AA, dipAfterMs = 28, dipFloor = 0.14f),
                 Syllable(450f, 410f, durationMs = 120, startVowel = Vowel.OO, dipAfterMs = 28, dipFloor = 0.14f),
                 Syllable(480f, 610f, 550f, 250, Vowel.HUM, Vowel.II, vibratoDepth = 0.018f)
             )
             4 -> listOf(
-                // "Óóó... uh-hum!"
+                // "Ohh... uh-huh!"
                 Syllable(540f, 420f, 490f, 260, Vowel.OO, Vowel.AA, dipAfterMs = 70, dipFloor = 0.06f),
                 Syllable(400f, 430f, durationMs = 120, startVowel = Vowel.UU, dipAfterMs = 32, dipFloor = 0.16f),
                 Syllable(500f, 545f, durationMs = 250, startVowel = Vowel.HUM, vibratoDepth = 0.018f)
@@ -515,7 +515,7 @@ class HummingSynthesizer {
                 Syllable(660f, 820f, 760f, 320, Vowel.II, Vowel.AA, vibratoDepth = 0.022f)
             )
             1 -> listOf(
-                // "Uaaau-hiii!!"
+                // "Woooah-hiii!!"
                 Syllable(400f, 720f, 580f, 320, Vowel.UU, Vowel.AA, dipAfterMs = 30, dipFloor = 0.22f),
                 Syllable(720f, 810f, durationMs = 240, startVowel = Vowel.II, vibratoDepth = 0.024f)
             )

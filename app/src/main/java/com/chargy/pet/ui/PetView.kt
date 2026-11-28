@@ -16,6 +16,7 @@ import android.os.VibratorManager
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
+import com.chargy.pet.R
 import com.chargy.pet.audio.HummingSynthesizer
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -50,7 +51,7 @@ class PetView(
 
     private var lastFrameNanos = 0L
 
-    // Touch & petting ("carinho") tracking
+    // Touch & petting tracking
     private var lastTouchX = 0f
     private var lastTouchY = 0f
     private var lastMoveTimeMs = 0L
@@ -482,7 +483,7 @@ class PetView(
         hintRect.set((w - pillW) * 0.5f, top, (w + pillW) * 0.5f, top + pillH)
         canvas.drawRoundRect(hintRect, pillH * 0.5f, pillH * 0.5f, hintPillPaint)
         canvas.drawText(
-            "Ativar auto-abrir",
+            context.getString(R.string.enable_auto_open),
             w * 0.5f,
             hintRect.centerY() + hintPaint.textSize * 0.35f,
             hintPaint

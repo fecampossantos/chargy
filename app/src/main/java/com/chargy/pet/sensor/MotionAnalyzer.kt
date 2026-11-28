@@ -14,8 +14,8 @@ import kotlin.math.hypot
  *
  * Detects:
  * 1. Continuous gravity tilt & wrist rotation -> natural eye inertia inside the watch
- * 2. Vigorous shaking ("chacoalhar") -> Chargy gets dizzy/nauseous (green spinning eyes!)
- * 3. Slow rhythmic cradling ("balançar devagar") -> Chargy gets rocked to sleep ("ninar")
+ * 2. Vigorous shaking -> Chargy gets dizzy/nauseous (green spinning eyes!)
+ * 3. Slow rhythmic cradling -> Chargy gets rocked to sleep with a lullaby
  * 4. Quick spin / upside-down hold -> playful "wheee!" / surprised "whoa?!"
  */
 class MotionAnalyzer(
@@ -50,11 +50,11 @@ class MotionAnalyzer(
     private var latestGyroZ = 0f
     private var latestGyroMag = 0f
 
-    // Shake ("chacoalhar") accumulator
+    // Vigorous shake accumulator
     private var shakeEnergy = 0f
     private var lastDizzyTriggerMs = 0L
 
-    // Gentle rocking ("balançar devagar / ninar") detector
+    // Gentle cradle rocking detector
     private var rockingScore = 0f
     private var rockSleepProgress = 0f
     private var isCurrentlyRocking = false
@@ -156,7 +156,7 @@ class MotionAnalyzer(
 
                 val now = SystemClock.elapsedRealtime()
 
-                // 1. Detect vigorous SHAKING ("chacoalhar" -> fica enjoado!)
+                // 1. Detect vigorous SHAKING (triggers dizzy/queasy state!)
                 if (linearMag > 6.8f) {
                     shakeEnergy = (shakeEnergy + dt * (linearMag - 4.5f) * 1.4f).coerceAtMost(6.0f)
                     // Cancel gentle rocking immediately if user shakes hard
@@ -177,7 +177,7 @@ class MotionAnalyzer(
                 // Ignore gentle gestures while recovering from violent shake
                 if (now - lastDizzyTriggerMs < 3800L) return
 
-                // 2. Detect GENTLE ROCKING ("balançar devagar" -> ninar!)
+                // 2. Detect GENTLE ROCKING (lullaby cradle motion)
                 val tiltVelX = (gravX - prevGravX) / dt
                 val tiltVelY = (gravY - prevGravY) / dt
                 val tiltSpeed = hypot(tiltVelX, tiltVelY)

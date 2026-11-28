@@ -5,21 +5,21 @@ set APK_PATH=chargy-watch.apk
 if not exist "%APK_PATH%" set APK_PATH=app\build\outputs\apk\debug\app-debug.apk
 
 if not exist "%APK_PATH%" (
-    echo Erro: APK nao encontrado. Rode gradlew.bat assembleDebug primeiro.
+    echo Error: APK not found. Run gradlew.bat assembleDebug first.
     exit /b 1
 )
 
 if not "%~1"=="" (
     echo "%~1" | findstr /C:":" >nul
     if !errorlevel! equ 0 (
-        echo Conectando ao Galaxy Watch em %~1...
+        echo Connecting to Galaxy Watch at %~1...
         adb connect %~1
     )
     set ADB_TARGET=-s "%~1"
     goto :do_install
 )
 
-:: Usa transport_id (-t) do "adb devices -l", imune a espacos no nome mDNS como "(2)" e entradas "offline"
+:: Use transport_id (-t) from "adb devices -l", immune to spaces in mDNS names like "(2)" and "offline" entries
 set WATCH_TID=
 set FIRST_TID=
 
@@ -39,9 +39,9 @@ for /f "skip=1 delims=" %%L in ('adb devices -l') do (
     )
 )
 
-:: Se nao achou nenhum online, reinicia o servidor mDNS do ADB uma vez
+:: If no online device is found, restart the ADB mDNS server once
 if "!WATCH_TID!"=="" if "!FIRST_TID!"=="" (
-    echo Reiniciando servidor mDNS do ADB para limpar conexoes offline...
+    echo Restarting ADB mDNS server to clear offline connections...
     adb kill-server >nul 2>&1
     adb start-server >nul 2>&1
     timeout /t 4 /nobreak >nul
@@ -67,29 +67,29 @@ if not "!WATCH_TID!"=="" (
 ) else if not "!FIRST_TID!"=="" (
     set ADB_TARGET=-t !FIRST_TID!
 ) else (
-    echo Erro: Nenhum dispositivo online encontrado em "adb devices -l".
+    echo Error: No online device found in "adb devices -l".
     adb devices -l
     exit /b 1
 )
 
 :do_install
 for /f "delims=" %%M in ('adb %ADB_TARGET% shell getprop ro.product.model 2^>nul') do set DEVICE_MODEL=%%M
-echo Instalando no dispositivo: !DEVICE_MODEL! (%ADB_TARGET%)
+echo Installing on device: !DEVICE_MODEL! (%ADB_TARGET%)
 
-echo [1/4] Instalando Chargy com permissoes de microfone e notificacao (-g)...
+echo [1/4] Installing Chargy with microphone and notification permissions (-g)...
 adb %ADB_TARGET% install -r -g "%APK_PATH%"
 if errorlevel 1 exit /b 1
 
-echo [2/4] Liberando sobreposicao de tela (auto-abrir ao colocar no carregador)...
+echo [2/4] Granting screen overlay permission (auto-open when placed on charger)...
 adb %ADB_TARGET% shell appops set com.chargy.pet SYSTEM_ALERT_WINDOW allow
 
-echo [3/4] Adicionando excecao de economia de bateria para o monitor do carregador...
+echo [3/4] Adding battery optimization exemption for the charger monitor...
 adb %ADB_TARGET% shell cmd deviceidle whitelist +com.chargy.pet >nul 2>&1
 
-echo [4/4] Acordando o Chargy no relogio...
+echo [4/4] Waking up Chargy on the watch...
 adb %ADB_TARGET% shell am force-stop com.chargy.pet >nul 2>&1
 adb %ADB_TARGET% shell am start -n com.chargy.pet/.PetActivity
 
 echo.
-echo Pronto! Coloque seu Samsung Galaxy Watch no carregador para ver o Chargy despertar sozinho.
+echo Done! Place your Samsung Galaxy Watch on the charger to watch Chargy wake up automatically.
 endlocal
