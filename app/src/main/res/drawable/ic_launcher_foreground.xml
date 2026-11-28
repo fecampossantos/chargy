@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle cyan glow behind eyes -->
+    <path
+        android:fillColor="#2245F3FF"
+        android:pathData="M24,47C24,39.8 29.8,34 37,34C44.2,34 50,39.8 50,47V61C50,68.2 44.2,74 37,74C29.8,74 24,68.2 24,61Z" />
+    <path
+        android:fillColor="#2245F3FF"
+        android:pathData="M58,47C58,39.8 63.8,34 71,34C78.2,34 84,39.8 84,47V61C84,68.2 78.2,74 71,74C63.8,74 58,68.2 58,61Z" />
+    <!-- Left expressive eye -->
+    <path
+        android:fillColor="#5CF4FF"
+        android:pathData="M28,48C28,42.5 32.5,38 38,38C43.5,38 48,42.5 48,48V60C48,65.5 43.5,70 38,70C32.5,70 28,65.5 28,60Z" />
+    <!-- Right expressive eye -->
+    <path
+        android:fillColor="#5CF4FF"
+        android:pathData="M60,48C60,42.5 64.5,38 70,38C75.5,38 80,42.5 80,48V60C80,65.5 75.5,70 70,70C64.5,70 60,65.5 60,60Z" />
+</vector>

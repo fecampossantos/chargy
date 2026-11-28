@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Chargy</string>
+    <string name="watcher_channel_name">Monitor de Carregamento</string>
+    <string name="watcher_notif_title">Chargy pronto</string>
+    <string name="watcher_notif_text">Esperando o relógio conectar no carregador</string>
+    <string name="fullscreen_channel_name">Despertar Pet Carregando</string>
+</resources>
