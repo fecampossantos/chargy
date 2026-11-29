@@ -52,7 +52,11 @@ fi
 echo "Using device: $TARGET_SERIAL"
 
 echo "[1/4] Installing Chargy with microphone, body sensors, and notification permissions (-g)..."
-adb -s "$TARGET_SERIAL" install -r -g "$APK_PATH"
+if ! adb -s "$TARGET_SERIAL" install -r -g "$APK_PATH"; then
+    echo "Signature changed from previous build - removing old APK and reinstalling cleanly..."
+    adb -s "$TARGET_SERIAL" uninstall com.chargy.pet >/dev/null 2>&1 || true
+    adb -s "$TARGET_SERIAL" install -r -g "$APK_PATH"
+fi
 
 echo "[2/4] Granting screen overlay permission (auto-open when placed on charger)..."
 adb -s "$TARGET_SERIAL" shell appops set com.chargy.pet SYSTEM_ALERT_WINDOW allow || true

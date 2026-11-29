@@ -15,13 +15,23 @@ android {
         versionName = "1.1.0"
     }
 
+    signingConfigs {
+        create("sideload") {
+            storeFile = file("chargy-sideload.jks")
+            storePassword = "chargywatch"
+            keyAlias = "chargy"
+            keyPassword = "chargywatch"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("sideload")
         }
         debug {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("sideload")
         }
     }
 
