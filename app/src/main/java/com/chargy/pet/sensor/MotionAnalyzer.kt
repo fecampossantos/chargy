@@ -30,7 +30,19 @@ class MotionAnalyzer(
         fun onRockingSettledToSleep()
         fun onPlayfulSpin(direction: Float)
         fun onUpsideDown()
+        fun onNightstandOrientationChanged(rotationDeg: Float, isSidewaysNightstand: Boolean)
     }
+
+    var nightstandModeEnabled: Boolean = true
+        set(value) {
+            field = value
+            if (!value && currentNightstandDeg != 0f) {
+                currentNightstandDeg = 0f
+                candidateNightstandDeg = 0f
+                nightstandHoldSec = 0f
+                listener.onNightstandOrientationChanged(0f, false)
+            }
+        }
 
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private val accelSensor: Sensor? = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -62,10 +74,14 @@ class MotionAnalyzer(
     private var swayReversals = 0
     private var lastReversalMs = 0L
 
-    // Spin & upside-down trackers
+    // Spin, upside-down & nightstand sideways trackers
     private var upsideDownSec = 0f
     private var lastUpsideDownMs = 0L
     private var lastSpinMs = 0L
+
+    private var currentNightstandDeg = 0f
+    private var candidateNightstandDeg = 0f
+    private var nightstandHoldSec = 0f
 
     fun start() {
         if (registered || sensorManager == null) return
@@ -74,6 +90,7 @@ class MotionAnalyzer(
         shakeEnergy = 0f
         rockingScore = 0f
         swayReversals = 0
+        nightstandHoldSec = 0f
 
         accelSensor?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
@@ -148,10 +165,56 @@ class MotionAnalyzer(
                 val lz = az - gravZ
                 val linearMag = hypot(hypot(lx, ly), lz)
 
-                // Normalized tilt [-1..+1] for continuous eye weight/inertia
-                // On Android Watch: +ax is left tilt, -ax is right tilt -> invert X so eyes slide downhill!
-                val normTiltX = (-gravX / 7.5f).coerceIn(-1f, 1f)
-                val normTiltY = (gravY / 7.5f).coerceIn(-1f, 1f)
+                // Detect 90-degree sideways nightstand resting orientation
+                if (nightstandModeEnabled && linearMag < 1.6f && !isCurrentlyRocking) {
+                    val targetDeg = when {
+                        gravX > 6.8f && abs(gravY) < 4.8f && abs(gravZ) < 6.4f -> 90f
+                        gravX < -6.8f && abs(gravY) < 4.8f && abs(gravZ) < 6.4f -> -90f
+                        abs(gravX) < 4.6f -> 0f
+                        else -> currentNightstandDeg
+                    }
+                    if (targetDeg != currentNightstandDeg) {
+                        if (targetDeg == candidateNightstandDeg) {
+                            nightstandHoldSec += dt
+                            val threshold = if (targetDeg == 0f) 0.55f else 0.85f
+                            if (nightstandHoldSec >= threshold) {
+                                currentNightstandDeg = targetDeg
+                                nightstandHoldSec = 0f
+                                listener.onNightstandOrientationChanged(
+                                    currentNightstandDeg,
+                                    currentNightstandDeg != 0f
+                                )
+                            }
+                        } else {
+                            candidateNightstandDeg = targetDeg
+                            nightstandHoldSec = 0f
+                        }
+                    } else {
+                        nightstandHoldSec = 0f
+                    }
+                } else {
+                    nightstandHoldSec = 0f
+                }
+
+                // Normalized tilt [-1..+1] in Chargy's active local orientation frame
+                val normTiltX: Float
+                val normTiltY: Float
+                when {
+                    currentNightstandDeg > 45f -> {
+                        // +90 deg clockwise: Chargy's top is +X (3 o'clock), Chargy's right is +Y (6 o'clock -> down)
+                        normTiltX = (-gravY / 7.5f).coerceIn(-1f, 1f)
+                        normTiltY = 0f
+                    }
+                    currentNightstandDeg < -45f -> {
+                        // -90 deg counter-clockwise: Chargy's top is -X (9 o'clock)
+                        normTiltX = (gravY / 7.5f).coerceIn(-1f, 1f)
+                        normTiltY = 0f
+                    }
+                    else -> {
+                        normTiltX = (-gravX / 7.5f).coerceIn(-1f, 1f)
+                        normTiltY = (gravY / 7.5f).coerceIn(-1f, 1f)
+                    }
+                }
                 listener.onContinuousTilt(normTiltX, normTiltY, latestGyroZ)
 
                 val now = SystemClock.elapsedRealtime()
@@ -159,7 +222,6 @@ class MotionAnalyzer(
                 // 1. Detect vigorous SHAKING (triggers dizzy/queasy state!)
                 if (linearMag > 6.8f) {
                     shakeEnergy = (shakeEnergy + dt * (linearMag - 4.5f) * 1.4f).coerceAtMost(6.0f)
-                    // Cancel gentle rocking immediately if user shakes hard
                     rockingScore = 0f
                     swayReversals = 0
                     isCurrentlyRocking = false
@@ -182,13 +244,11 @@ class MotionAnalyzer(
                 val tiltVelY = (gravY - prevGravY) / dt
                 val tiltSpeed = hypot(tiltVelX, tiltVelY)
 
-                // Track smooth side-to-side / back-and-forth sway reversals
                 val dominantSwayVel = if (abs(tiltVelX) >= abs(tiltVelY)) tiltVelX else tiltVelY
                 if (abs(dominantSwayVel) > 1.05f && linearMag < 5.6f) {
                     val sign = if (dominantSwayVel > 0f) 1 else -1
                     if (sign != lastSwaySign) {
                         val sinceLastRev = now - lastReversalMs
-                        // Natural slow cradle rhythm: 260ms .. 1900ms per half-swing
                         if (lastSwaySign != 0 && sinceLastRev in 240L..1950L) {
                             swayReversals = (swayReversals + 1).coerceAtMost(12)
                         } else if (sinceLastRev > 2400L) {
@@ -225,7 +285,7 @@ class MotionAnalyzer(
                 }
 
                 // 3. Detect holding watch upside-down (top edge pointing toward floor)
-                if (gravY < -7.2f && linearMag < 2.5f && !isCurrentlyRocking) {
+                if (gravY < -7.2f && linearMag < 2.5f && !isCurrentlyRocking && currentNightstandDeg == 0f) {
                     upsideDownSec += dt
                     if (upsideDownSec >= 0.95f && now - lastUpsideDownMs > 6500L) {
                         lastUpsideDownMs = now

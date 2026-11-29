@@ -23,6 +23,9 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import com.chargy.pet.audio.HummingSynthesizer
 import com.chargy.pet.audio.VoiceListener
+import com.chargy.pet.complication.ChargyComplicationService
+import com.chargy.pet.prefs.ChargyPrefs
+import com.chargy.pet.sensor.EnvironmentSensorManager
 import com.chargy.pet.sensor.MotionAnalyzer
 import com.chargy.pet.ui.EyeRig
 import com.chargy.pet.ui.PetView
@@ -30,11 +33,15 @@ import com.chargy.pet.ui.PetView
 /**
  * Full-screen interactive pet activity for Samsung Galaxy Watch.
  *
- * Wakes up with a cheerful "Hiii~!", responds to petting, taps, voice/questions,
- * physical watch motion (shake -> dizzy/sick, slow cradle -> lullaby sleep, spin, upside-down),
- * celebrates 100% full charge, and waves "Byyye~!" when closing or unplugging.
+ * Wakes up contextually (Morning yawn, Quiet night whisper, Low-battery hunger, or cheerful "Hiii~!"),
+ * responds to petting, taps, rotary bezel spins, ambient light, wrist heart rate, voice questions,
+ * whistled/sung melodies ("Sing Along"), physical watch motion, and sideways 90° Nightstand docking.
  */
-class PetActivity : Activity(), VoiceListener.Listener, MotionAnalyzer.Listener {
+class PetActivity :
+    Activity(),
+    VoiceListener.Listener,
+    MotionAnalyzer.Listener,
+    EnvironmentSensorManager.Listener {
 
     companion object {
         private const val REQ_PERMISSIONS = 2001
@@ -44,24 +51,28 @@ class PetActivity : Activity(), VoiceListener.Listener, MotionAnalyzer.Listener 
     private lateinit var petView: PetView
     private var voiceListener: VoiceListener? = null
     private var motionAnalyzer: MotionAnalyzer? = null
+    private var envSensorManager: EnvironmentSensorManager? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private var batteryReceiverRegistered = false
     private var wasChargingInSession = false
+    private var isCurrentlyCharging = false
+    private var lastMilestoneBucket = -1
     private var isExitingWithGoodbye = false
     private var lastAppliedLowBrightness = false
     private var backCallback: OnBackInvokedCallback? = null
 
     private val brightnessWatcher = object : Runnable {
         override fun run() {
-            val shouldDim = petView.rig.mood == EyeRig.Mood.SLEEPY_DOZE
+            val shouldDim = petView.rig.mood == EyeRig.Mood.SLEEPY_DOZE ||
+                ChargyPrefs.isQuietNightActive(this@PetActivity)
             if (shouldDim != lastAppliedLowBrightness) {
                 lastAppliedLowBrightness = shouldDim
                 val lp = window.attributes
-                lp.screenBrightness = if (shouldDim) {
-                    0.10f
-                } else {
-                    WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                lp.screenBrightness = when {
+                    petView.rig.mood == EyeRig.Mood.SLEEPY_DOZE -> 0.08f
+                    shouldDim -> 0.22f
+                    else -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                 }
                 window.attributes = lp
             }
@@ -77,39 +88,80 @@ class PetActivity : Activity(), VoiceListener.Listener, MotionAnalyzer.Listener 
                     val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
                     val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
                     val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
-                    val pct = (level * 100) / scale
+                    val pct = if (level >= 0) ((level * 100) / scale).coerceIn(0, 100) else petView.batteryPct
+                    val rawTemp = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 280)
+                    val tempCelsius = rawTemp / 10f
 
-                    val isChargingNow = plugged != 0 ||
+                    val chargingNow = plugged != 0 ||
                         status == BatteryManager.BATTERY_STATUS_CHARGING ||
                         status == BatteryManager.BATTERY_STATUS_FULL
 
-                    if (isChargingNow) {
+                    val justPluggedIn = chargingNow && !isCurrentlyCharging
+                    isCurrentlyCharging = chargingNow
+                    petView.batteryPct = pct
+                    petView.isChargingNow = chargingNow
+                    petView.rig.isLowBatteryHungry = !chargingNow && pct in 1..19
+
+                    // Thermal overheating alert with hysteresis (>=39.5°C on, <=38.2°C off)
+                    val prevOverheated = petView.rig.isOverheated
+                    val nowOverheated = if (prevOverheated) tempCelsius > 38.2f else tempCelsius >= 39.5f
+                    petView.rig.isOverheated = nowOverheated
+                    if (nowOverheated && !prevOverheated) {
+                        synthesizer.playOverheatPhew()
+                    }
+
+                    if (chargingNow) {
                         wasChargingInSession = true
                         isExitingWithGoodbye = false
                         petView.showOverlayHint = false
+                        if (justPluggedIn) {
+                            onMagneticChargerSnap()
+                        }
                     }
 
-                    val isFull = isChargingNow && (pct >= 100 || status == BatteryManager.BATTERY_STATUS_FULL)
+                    // Show brief orbital ring on 25 / 50 / 75% milestones while charging
+                    val bucket = pct / 25
+                    if (chargingNow && lastMilestoneBucket in 0..3 && bucket > lastMilestoneBucket && pct < 100) {
+                        petView.showBatteryHudBriefly(2.6f)
+                    }
+                    lastMilestoneBucket = bucket
+
+                    val isFull = chargingNow && (pct >= 100 || status == BatteryManager.BATTERY_STATUS_FULL)
                     if (isFull) {
                         val newlyFull = petView.rig.onChargeCompleted()
                         if (newlyFull) {
+                            petView.showBatteryHudBriefly(3.4f)
                             synthesizer.playChargeComplete()
+                            recordBondAffection(points = 8, isPetSession = false, isChargeSession = false)
                         }
                     } else {
                         petView.rig.isBatteryFull = false
                     }
+
+                    updateEnvironmentSensors()
                 }
 
                 Intent.ACTION_POWER_DISCONNECTED -> {
+                    isCurrentlyCharging = false
+                    petView.isChargingNow = false
+                    updateEnvironmentSensors()
                     if (wasChargingInSession && !isExitingWithGoodbye) {
                         triggerGoodbyeAndFinish(delayMs = 1350L)
                     }
                 }
 
                 Intent.ACTION_POWER_CONNECTED -> {
+                    val wasOffCharger = !isCurrentlyCharging
+                    isCurrentlyCharging = true
                     wasChargingInSession = true
                     isExitingWithGoodbye = false
+                    petView.isChargingNow = true
+                    petView.rig.isLowBatteryHungry = false
                     petView.showOverlayHint = false
+                    updateEnvironmentSensors()
+                    if (wasOffCharger) {
+                        onMagneticChargerSnap()
+                    }
                 }
             }
         }
@@ -118,7 +170,6 @@ class PetActivity : Activity(), VoiceListener.Listener, MotionAnalyzer.Listener 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureWatchWindow()
-        ensureAudibleWatchMediaVolume()
 
         ChargingWatcherService.ensureRunning(this)
         ChargingWatcherService.cancelWakeupNotification(this)
@@ -126,23 +177,38 @@ class PetActivity : Activity(), VoiceListener.Listener, MotionAnalyzer.Listener 
         synthesizer = HummingSynthesizer().apply { start() }
         petView = PetView(this, synthesizer).apply {
             onOverlayHintTapped = { openOverlayPermissionSettings() }
+            onSettingsTapped = {
+                startActivity(Intent(this@PetActivity, SettingsActivity::class.java))
+            }
+            onAffectionEarned = { pts, isPet ->
+                recordBondAffection(points = pts, isPetSession = isPet, isChargeSession = false)
+            }
         }
         motionAnalyzer = MotionAnalyzer(this, this)
+        envSensorManager = EnvironmentSensorManager(this, this)
 
         setContentView(petView)
         window.decorView.post { hideSystemBars() }
         registerGoodbyeBackHandler()
 
-        wasChargingInSession = intent?.getBooleanExtra(ChargingWatcherService.EXTRA_FROM_CHARGER, false) == true ||
+        val initialCharging = intent?.getBooleanExtra(ChargingWatcherService.EXTRA_FROM_CHARGER, false) == true ||
             ChargingWatcherService.isCurrentlyCharging(this)
+        wasChargingInSession = initialCharging
+        isCurrentlyCharging = initialCharging
+        seedInitialBatteryState(initialCharging)
+
+        applyUserPreferences()
+        if (ChargyPrefs.isSoundEnabled(this) && !ChargyPrefs.isQuietNightActive(this)) {
+            ensureAudibleWatchMediaVolume()
+        }
 
         requestNeededRuntimePermissions()
 
-        // Signature cheerful "Hiii~!!" greeting on appear!
-        petView.rig.triggerWakeUp()
-        handler.postDelayed({
-            synthesizer.playAppear()
-        }, 90L)
+        if (initialCharging) {
+            recordBondAffection(points = 4, isPetSession = false, isChargeSession = true)
+            petView.showBatteryHudBriefly(2.8f)
+        }
+        triggerContextualAppearGreeting()
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -154,12 +220,16 @@ class PetActivity : Activity(), VoiceListener.Listener, MotionAnalyzer.Listener 
         val fromCharger = intent?.getBooleanExtra(ChargingWatcherService.EXTRA_FROM_CHARGER, false) == true
         if (fromCharger) {
             wasChargingInSession = true
+            isCurrentlyCharging = true
             isExitingWithGoodbye = false
+            petView.isChargingNow = true
+            petView.rig.isLowBatteryHungry = false
             petView.showOverlayHint = false
         }
         if (!reassertOnly && fromCharger) {
-            petView.rig.triggerWakeUp()
-            synthesizer.playAppear()
+            recordBondAffection(points = 4, isPetSession = false, isChargeSession = true)
+            petView.showBatteryHudBriefly(2.8f)
+            onMagneticChargerSnap()
         }
     }
 
@@ -167,18 +237,22 @@ class PetActivity : Activity(), VoiceListener.Listener, MotionAnalyzer.Listener 
         super.onResume()
         hideSystemBars()
         ChargingWatcherService.cancelWakeupNotification(this)
+        applyUserPreferences()
         registerBatteryUpdates()
 
-        petView.showOverlayHint = !wasChargingInSession && !Settings.canDrawOverlays(this)
+        petView.showGearBriefly(3.2f)
+        petView.requestFocus()
 
-        startVoiceListeningIfPermitted()
+        syncVoiceListeningState()
         motionAnalyzer?.start()
+        updateEnvironmentSensors()
         handler.post(brightnessWatcher)
     }
 
     override fun onPause() {
         handler.removeCallbacks(brightnessWatcher)
         motionAnalyzer?.stop()
+        envSensorManager?.stopAll()
         stopVoiceListening()
         unregisterBatteryUpdates()
         super.onPause()
@@ -191,6 +265,7 @@ class PetActivity : Activity(), VoiceListener.Listener, MotionAnalyzer.Listener 
         }
         handler.removeCallbacksAndMessages(null)
         motionAnalyzer?.stop()
+        envSensorManager?.stopAll()
         stopVoiceListening()
         synthesizer.stop()
         super.onDestroy()
@@ -199,6 +274,106 @@ class PetActivity : Activity(), VoiceListener.Listener, MotionAnalyzer.Listener 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         triggerGoodbyeAndFinish(delayMs = 760L)
+    }
+
+    private fun applyUserPreferences() {
+        val quietNight = ChargyPrefs.isQuietNightActive(this)
+        val bond = ChargyPrefs.getBondInfo(this)
+
+        petView.eyeTheme = ChargyPrefs.getEyeTheme(this)
+        petView.hapticsEnabled = ChargyPrefs.isHapticsEnabled(this)
+        petView.showBatteryRingSetting = ChargyPrefs.isShowBatteryRingEnabled(this)
+        petView.energySparksEnabled = ChargyPrefs.isEnergySparksEnabled(this)
+
+        petView.rig.dozeTimeoutSec = ChargyPrefs.getDozeTimeoutSec(this).toFloat()
+        petView.rig.isQuietNight = quietNight
+        petView.rig.bondLevel = bond.level
+
+        synthesizer.soundEnabled = ChargyPrefs.isSoundEnabled(this)
+        synthesizer.quietModeActive = quietNight
+        synthesizer.bondLevel = bond.level
+
+        motionAnalyzer?.nightstandModeEnabled = ChargyPrefs.isNightstandModeEnabled(this)
+        if (!ChargyPrefs.isNightstandModeEnabled(this)) {
+            petView.isSidewaysNightstand = false
+            petView.rig.onNightstandRotation(0f)
+        }
+
+        ChargingWatcherService.ensureRunning(this)
+        petView.showOverlayHint = ChargyPrefs.isAutoOpenEnabled(this) &&
+            !wasChargingInSession &&
+            !Settings.canDrawOverlays(this)
+    }
+
+    private fun seedInitialBatteryState(initialCharging: Boolean) {
+        try {
+            val sticky = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = sticky?.getIntExtra(BatteryManager.EXTRA_LEVEL, 80) ?: 80
+            val scale = (sticky?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100).coerceAtLeast(1)
+            val pct = ((level * 100) / scale).coerceIn(0, 100)
+            petView.batteryPct = pct
+            petView.isChargingNow = initialCharging
+            petView.rig.isLowBatteryHungry = !initialCharging && pct in 1..19
+            lastMilestoneBucket = pct / 25
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun triggerContextualAppearGreeting() {
+        val quietNight = ChargyPrefs.isQuietNightActive(this)
+        val timeMood = ChargyPrefs.currentTimeMood()
+        val hungry = petView.rig.isLowBatteryHungry
+
+        when {
+            hungry -> {
+                petView.rig.triggerWakeUp(morningStretch = false, quietNight = false)
+                handler.postDelayed({ synthesizer.playHungrySigh() }, 90L)
+            }
+            quietNight -> {
+                petView.rig.triggerWakeUp(morningStretch = false, quietNight = true)
+                handler.postDelayed({ synthesizer.playQuietNightHello() }, 90L)
+            }
+            timeMood == ChargyPrefs.TimeMood.MORNING_STRETCH -> {
+                petView.rig.triggerWakeUp(morningStretch = true, quietNight = false)
+                handler.postDelayed({ synthesizer.playMorningYawn() }, 90L)
+            }
+            else -> {
+                petView.rig.triggerWakeUp()
+                handler.postDelayed({ synthesizer.playAppear() }, 90L)
+            }
+        }
+    }
+
+    private fun onMagneticChargerSnap() {
+        petView.rig.triggerEnergyEating()
+        petView.showBatteryHudBriefly(3.0f)
+        petView.pulseHaptic(22L, 125)
+        synthesizer.playEnergyNomNom()
+        recordBondAffection(points = 3, isPetSession = false, isChargeSession = true)
+        ChargyComplicationService.requestComplicationUpdate(this)
+    }
+
+    private fun recordBondAffection(
+        points: Int,
+        isPetSession: Boolean,
+        isChargeSession: Boolean
+    ) {
+        val updated = ChargyPrefs.recordAffection(
+            context = this,
+            points = points,
+            petSession = isPetSession,
+            chargeSession = isChargeSession
+        )
+        petView.rig.bondLevel = updated.level
+        synthesizer.bondLevel = updated.level
+    }
+
+    private fun updateEnvironmentSensors() {
+        envSensorManager?.updateRegistration(
+            ambientLightEnabled = ChargyPrefs.isAmbientLightEnabled(this),
+            heartRateEnabled = ChargyPrefs.isHeartRateSyncEnabled(this),
+            isCharging = isCurrentlyCharging
+        )
     }
 
     private fun registerGoodbyeBackHandler() {
@@ -230,8 +405,6 @@ class PetActivity : Activity(), VoiceListener.Listener, MotionAnalyzer.Listener 
             val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
             val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-            // On Galaxy Watch, default STREAM_MUSIC is often <=7/15 (very quiet on an 8mm speaker);
-            // if not explicitly muted (curVol > 0), lift to ~75% so Chargy is clearly audible.
             val comfortableFloor = (maxVol * 0.74f).toInt().coerceAtLeast(1)
             if (curVol in 1 until comfortableFloor) {
                 am.setStreamVolume(AudioManager.STREAM_MUSIC, comfortableFloor, 0)
@@ -279,8 +452,16 @@ class PetActivity : Activity(), VoiceListener.Listener, MotionAnalyzer.Listener 
 
     private fun requestNeededRuntimePermissions() {
         val missing = ArrayList<String>()
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (ChargyPrefs.isVoiceListeningEnabled(this) &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+        ) {
             missing.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (!isCurrentlyCharging &&
+            ChargyPrefs.isHeartRateSyncEnabled(this) &&
+            checkSelfPermission(Manifest.permission.BODY_SENSORS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            missing.add(Manifest.permission.BODY_SENSORS)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -299,11 +480,16 @@ class PetActivity : Activity(), VoiceListener.Listener, MotionAnalyzer.Listener 
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_PERMISSIONS) {
-            startVoiceListeningIfPermitted()
+            syncVoiceListeningState()
+            updateEnvironmentSensors()
         }
     }
 
-    private fun startVoiceListeningIfPermitted() {
+    private fun syncVoiceListeningState() {
+        if (!ChargyPrefs.isVoiceListeningEnabled(this)) {
+            stopVoiceListening()
+            return
+        }
         if (voiceListener != null) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             voiceListener = VoiceListener(this, synthesizer, this).also {
@@ -357,7 +543,7 @@ class PetActivity : Activity(), VoiceListener.Listener, MotionAnalyzer.Listener 
     }
 
     // -------------------------------------------------------------------------
-    // VoiceListener Callbacks
+    // VoiceListener Callbacks (Questions, Sing-Along Melodies, Chat)
     // -------------------------------------------------------------------------
 
     override fun onVoiceLevelChanged(level: Float, speaking: Boolean) {
@@ -370,6 +556,12 @@ class PetActivity : Activity(), VoiceListener.Listener, MotionAnalyzer.Listener 
 
     override fun onUtteranceDetected(utterance: VoiceListener.Utterance) {
         when {
+            utterance.isMelody && utterance.melodyNotes.isNotEmpty() -> {
+                val durSec = (utterance.melodyNotes.sumOf { it.durationMs } / 1000f) + 0.35f
+                petView.rig.onVoiceSingAlong(durSec)
+                synthesizer.playImitatedMelody(utterance.melodyNotes)
+                recordBondAffection(points = 3, isPetSession = false, isChargeSession = false)
+            }
             utterance.isQuestion -> {
                 petView.rig.onVoiceReplyQuestion()
                 synthesizer.playReplyToQuestion()
@@ -389,7 +581,7 @@ class PetActivity : Activity(), VoiceListener.Listener, MotionAnalyzer.Listener 
     }
 
     // -------------------------------------------------------------------------
-    // MotionAnalyzer Callbacks (Shake -> Dizzy, Slow Rocking -> Lullaby, Spin)
+    // MotionAnalyzer Callbacks (Shake, Lullaby, Spin, Nightstand 90°)
     // -------------------------------------------------------------------------
 
     override fun onContinuousTilt(normTiltX: Float, normTiltY: Float, angularVelZ: Float) {
@@ -422,5 +614,35 @@ class PetActivity : Activity(), VoiceListener.Listener, MotionAnalyzer.Listener 
         petView.rig.onUpsideDown()
         synthesizer.playUpsideDownWhoa()
         petView.pulseHaptic(18L, 95)
+    }
+
+    override fun onNightstandOrientationChanged(rotationDeg: Float, isSidewaysNightstand: Boolean) {
+        petView.isSidewaysNightstand = isSidewaysNightstand
+        petView.rig.onNightstandRotation(rotationDeg)
+        if (isSidewaysNightstand) {
+            petView.showBatteryHudBriefly(3.2f)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // EnvironmentSensorManager Callbacks (Ambient Light & Wrist Heart Rate)
+    // -------------------------------------------------------------------------
+
+    override fun onAmbientDarknessChanged(darknessFactor: Float) {
+        petView.rig.ambientDarknessFactor = darknessFactor
+    }
+
+    override fun onSuddenDarkness() {
+        petView.rig.onSuddenDarkness()
+        synthesizer.playDarkSurprise()
+    }
+
+    override fun onSuddenBrightLight() {
+        petView.rig.onSuddenBrightLight()
+        synthesizer.playBrightSquint()
+    }
+
+    override fun onHeartRateUpdated(bpm: Float) {
+        petView.rig.liveHeartRateBpm = bpm
     }
 }

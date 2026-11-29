@@ -17,10 +17,13 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import com.chargy.pet.complication.ChargyComplicationService
+import com.chargy.pet.prefs.ChargyPrefs
 
 /**
  * Lightweight foreground service that listens dynamically for magnetic/wireless charger
- * connection on Samsung Galaxy Watch (Wear OS) and wakes Chargy on top of the charging screen.
+ * connection on Samsung Galaxy Watch (Wear OS) and wakes Chargy on top of the charging screen
+ * when Auto-open is enabled in Settings.
  */
 class ChargingWatcherService : Service() {
 
@@ -34,6 +37,10 @@ class ChargingWatcherService : Service() {
         const val EXTRA_REASSERT_TOP = "extra_reassert_top"
 
         fun ensureRunning(context: Context) {
+            if (!ChargyPrefs.isAutoOpenEnabled(context)) {
+                stopWatcher(context)
+                return
+            }
             val appCtx = context.applicationContext
             val intent = Intent(appCtx, ChargingWatcherService::class.java)
             try {
@@ -42,6 +49,15 @@ class ChargingWatcherService : Service() {
                 } else {
                     appCtx.startService(intent)
                 }
+            } catch (_: Throwable) {
+            }
+        }
+
+        fun stopWatcher(context: Context) {
+            val appCtx = context.applicationContext
+            cancelWakeupNotification(appCtx)
+            try {
+                appCtx.stopService(Intent(appCtx, ChargingWatcherService::class.java))
             } catch (_: Throwable) {
             }
         }
@@ -69,10 +85,14 @@ class ChargingWatcherService : Service() {
     private var receiverRegistered = false
 
     private val reassertRunnable1 = Runnable {
-        if (isCurrentlyCharging(this)) launchPetScreen(reassertOnly = true)
+        if (ChargyPrefs.isAutoOpenEnabled(this) && isCurrentlyCharging(this)) {
+            launchPetScreen(reassertOnly = true)
+        }
     }
     private val reassertRunnable2 = Runnable {
-        if (isCurrentlyCharging(this)) launchPetScreen(reassertOnly = true)
+        if (ChargyPrefs.isAutoOpenEnabled(this) && isCurrentlyCharging(this)) {
+            launchPetScreen(reassertOnly = true)
+        }
     }
 
     private val powerReceiver = object : BroadcastReceiver() {
@@ -80,6 +100,7 @@ class ChargingWatcherService : Service() {
             when (intent.action) {
                 Intent.ACTION_POWER_CONNECTED -> {
                     wasCharging = true
+                    ChargyComplicationService.requestComplicationUpdate(context)
                     onPowerConnected()
                 }
                 Intent.ACTION_POWER_DISCONNECTED -> {
@@ -87,15 +108,18 @@ class ChargingWatcherService : Service() {
                     handler.removeCallbacks(reassertRunnable1)
                     handler.removeCallbacks(reassertRunnable2)
                     cancelWakeupNotification(context)
+                    ChargyComplicationService.requestComplicationUpdate(context)
                 }
                 Intent.ACTION_BATTERY_CHANGED -> {
                     val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
                     val isNowCharging = plugged != 0
                     if (isNowCharging && !wasCharging) {
                         wasCharging = true
+                        ChargyComplicationService.requestComplicationUpdate(context)
                         onPowerConnected()
                     } else if (!isNowCharging && wasCharging) {
                         wasCharging = false
+                        ChargyComplicationService.requestComplicationUpdate(context)
                     }
                 }
             }
@@ -104,6 +128,10 @@ class ChargingWatcherService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        if (!ChargyPrefs.isAutoOpenEnabled(this)) {
+            stopSelf()
+            return
+        }
         createChannels()
         val notif = buildWatcherNotification()
         try {
@@ -124,6 +152,10 @@ class ChargingWatcherService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!ChargyPrefs.isAutoOpenEnabled(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (intent?.getBooleanExtra(EXTRA_FROM_CHARGER, false) == true) {
             onPowerConnected()
         }
@@ -160,11 +192,10 @@ class ChargingWatcherService : Service() {
     }
 
     private fun onPowerConnected() {
+        if (!ChargyPrefs.isAutoOpenEnabled(this)) return
         wakeScreenBriefly()
         launchPetScreen(reassertOnly = false)
 
-        // Samsung One UI Watch displays its built-in green charging ring for ~1.5s on connect;
-        // re-asserting singleTask focus keeps Chargy cleanly on top without restarting his animation.
         handler.removeCallbacks(reassertRunnable1)
         handler.removeCallbacks(reassertRunnable2)
         handler.postDelayed(reassertRunnable1, 1450L)
@@ -182,13 +213,11 @@ class ChargingWatcherService : Service() {
             putExtra(EXTRA_REASSERT_TOP, reassertOnly)
         }
 
-        // Direct activity launch works seamlessly when SYSTEM_ALERT_WINDOW is granted (e.g. via ADB)
         try {
             startActivity(activityIntent)
         } catch (_: Throwable) {
         }
 
-        // Full-screen intent fallback if overlay permission hasn't been granted yet
         if (!reassertOnly && !Settings.canDrawOverlays(this)) {
             postFullScreenWakeupNotification(activityIntent)
         }
@@ -258,17 +287,32 @@ class ChargingWatcherService : Service() {
 
     private fun buildWatcherNotification(): Notification {
         val openIntent = Intent(this, PetActivity::class.java)
-        val pi = PendingIntent.getActivity(
+        val openPi = PendingIntent.getActivity(
             this,
             1,
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+
+        val settingsIntent = Intent(this, SettingsActivity::class.java)
+        val settingsPi = PendingIntent.getActivity(
+            this,
+            2,
+            settingsIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val settingsAction = Notification.Action.Builder(
+            null,
+            getString(R.string.settings_title),
+            settingsPi
+        ).build()
+
         return Notification.Builder(this, CHANNEL_WATCHER)
             .setSmallIcon(R.drawable.ic_stat_pet)
             .setContentTitle(getString(R.string.watcher_notif_title))
             .setContentText(getString(R.string.watcher_notif_text))
-            .setContentIntent(pi)
+            .setContentIntent(openPi)
+            .addAction(settingsAction)
             .setOngoing(true)
             .build()
     }

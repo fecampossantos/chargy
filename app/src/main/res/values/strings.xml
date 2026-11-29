@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Chargy</string>
+    <string name="settings_title">Chargy Settings</string>
+    <string name="complication_label">Chargy Pet</string>
+    <string name="shortcut_settings_short">Settings</string>
+    <string name="shortcut_settings_long">Chargy Settings</string>
     <string name="watcher_channel_name">Charging Monitor</string>
     <string name="watcher_notif_title">Chargy ready</string>
     <string name="watcher_notif_text">Waiting for the watch to connect to the charger</string>

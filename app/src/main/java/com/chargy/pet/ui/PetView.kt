@@ -8,26 +8,41 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.os.Build
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.GestureDetector
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import com.chargy.pet.R
 import com.chargy.pet.audio.HummingSynthesizer
+import com.chargy.pet.prefs.ChargyPrefs
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.sin
+import kotlin.random.Random
 
 /**
  * Full-screen 60fps custom Canvas view rendering Chargy's two super-expressive eyes
  * on pure AMOLED black (#000000).
  *
- * Uses pure vector boolean geometry (Path.Op.DIFFERENCE) per eye — zero saveLayer FBOs,
- * zero PorterDuff masks, and zero rectangular clip boxes!
+ * Includes:
+ * - Pure vector boolean geometry (Path.Op.DIFFERENCE) per eye
+ * - Customizable color themes + Battery Dynamic gradient
+ * - Temporary fade-out Settings gear icon at 12h (zero AMOLED burn-in)
+ * - On-demand orbital battery ring + Nightstand 90° sideways clock
+ * - Zero-allocation charging energy sparks, thermal sweat drop & Bond star sparkles (✦)
+ * - Galaxy Watch rotary bezel / crown tracking & tickle hypnosis
  */
 class PetView(
     context: Context,
@@ -36,20 +51,58 @@ class PetView(
 
     val rig = EyeRig()
 
+    // Live user settings & battery state
+    var eyeTheme: ChargyPrefs.EyeColorTheme = ChargyPrefs.EyeColorTheme.ICE_CYAN
+    var hapticsEnabled: Boolean = true
+    var showBatteryRingSetting: Boolean = true
+    var energySparksEnabled: Boolean = true
+
+    var batteryPct: Int = 80
+    var isChargingNow: Boolean = false
+    var isSidewaysNightstand: Boolean = false
+
+    // Callbacks
+    var showOverlayHint: Boolean = false
+    var onOverlayHintTapped: (() -> Unit)? = null
+    var onSettingsTapped: (() -> Unit)? = null
+    var onAffectionEarned: ((points: Int, isPetSession: Boolean) -> Unit)? = null
+
     private val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
+    private val fxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val gearStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val hudTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
 
     private val leftEyeRect = RectF()
     private val rightEyeRect = RectF()
     private val tempRect = RectF()
+    private val arcRect = RectF()
     private val eyePath = Path()
     private val cutPath = Path()
+    private val fxPath = Path()
 
     private var lastFrameNanos = 0L
+
+    // Temporary UI visibility timers (auto-fade to pure #000000 for zero burn-in)
+    private var gearVisibleSec = 3.8f
+    private var batteryHudVisibleSec = 0f
+    private val gearHitRect = RectF()
 
     // Touch & petting tracking
     private var lastTouchX = 0f
@@ -65,15 +118,41 @@ class PetView(
     private var consecutivePokes = 0
     private var lastPokeMs = 0L
 
-    // Optional setup banner if opened manually without overlay permission
-    var showOverlayHint: Boolean = false
-    var onOverlayHintTapped: (() -> Unit)? = null
+    // Galaxy Watch Rotary Bezel / Crown tracking
+    private val scaledVerticalScrollFactor: Float = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ViewConfiguration.get(context).scaledVerticalScrollFactor
+        } else {
+            48f
+        }
+    } catch (_: Throwable) {
+        48f
+    }
+    private var bezelRapidAccumulator = 0f
+    private var lastBezelEventMs = 0L
+    private var lastBezelTickleMs = 0L
+
+    // Zero-allocation Charging Energy Sparks pool
+    private companion object {
+        private const val MAX_SPARKS = 10
+        private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+    }
+    private val sparkActive = BooleanArray(MAX_SPARKS)
+    private val sparkNormX = FloatArray(MAX_SPARKS)
+    private val sparkNormY = FloatArray(MAX_SPARKS)
+    private val sparkPhase = FloatArray(MAX_SPARKS)
+    private val sparkLife = FloatArray(MAX_SPARKS)
+    private val sparkMaxLife = FloatArray(MAX_SPARKS)
+    private val sparkToLeftEye = BooleanArray(MAX_SPARKS)
+    private var sparkSpawnTimer = 0f
+
+    // Setup hint banner paints
     private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(150, 140, 230, 245)
+        color = Color.argb(165, 160, 235, 250)
         textAlign = Paint.Align.CENTER
     }
     private val hintPillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(38, 92, 244, 255)
+        color = Color.argb(42, 92, 244, 255)
         style = Paint.Style.FILL
     }
     private val hintRect = RectF()
@@ -96,11 +175,27 @@ class PetView(
             override fun onDown(e: MotionEvent): Boolean = true
 
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                if (showOverlayHint && hintRect.contains(e.x, e.y)) {
+                val (lx, ly) = toLocalWatchPoint(e.x, e.y)
+
+                // 1. Settings gear tap at 12h
+                if (gearVisibleSec > 0.15f && gearHitRect.contains(lx, ly)) {
+                    pulseHaptic(14L, 95)
+                    onSettingsTapped?.invoke()
+                    return true
+                }
+
+                // 2. Setup overlay hint banner tap
+                if (showOverlayHint && hintRect.contains(lx, ly)) {
                     onOverlayHintTapped?.invoke()
                     return true
                 }
-                handleSingleTap(e.x, e.y)
+
+                // 3. Tapping near the top rim reveals the Settings gear icon cleanly
+                if (ly < height * 0.20f) {
+                    gearVisibleSec = 3.8f
+                }
+
+                handleSingleTap(lx, ly)
                 return true
             }
 
@@ -109,13 +204,15 @@ class PetView(
                 rig.onDoubleTap()
                 synthesizer.playDoubleTapJoy()
                 pulseHaptic(18L, 110)
+                onAffectionEarned?.invoke(1, false)
                 return true
             }
 
             override fun onLongPress(e: MotionEvent) {
                 if (!isPettingGesture) {
                     isHoldGesture = true
-                    val (nx, ny) = toNormalizedCoords(e.x, e.y)
+                    val (lx, ly) = toLocalWatchPoint(e.x, e.y)
+                    val (nx, ny) = toNormalizedCoords(lx, ly)
                     rig.onHoldFinger(nx, ny)
                     synthesizer.playHoldWonder()
                     pulseHaptic(12L, 65)
@@ -127,7 +224,40 @@ class PetView(
     init {
         isClickable = true
         isFocusable = true
+        isFocusableInTouchMode = true
         setBackgroundColor(Color.BLACK)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        requestFocus()
+    }
+
+    fun showGearBriefly(durationSec: Float = 3.8f) {
+        gearVisibleSec = maxOf(gearVisibleSec, durationSec)
+    }
+
+    fun showBatteryHudBriefly(durationSec: Float = 2.8f) {
+        if (showBatteryRingSetting || isSidewaysNightstand) {
+            batteryHudVisibleSec = maxOf(batteryHudVisibleSec, durationSec)
+        }
+    }
+
+    /**
+     * Converts raw touch coordinates into Chargy's local upright coordinate space
+     * (compensating for +/-90° Nightstand sideways dock rotation).
+     */
+    private fun toLocalWatchPoint(rawX: Float, rawY: Float): Pair<Float, Float> {
+        val rotDeg = rig.nightstandRotDeg.value
+        if (abs(rotDeg) < 1f) return rawX to rawY
+        val cx = width * 0.5f
+        val cy = height * 0.5f
+        val rad = (-rotDeg * PI / 180.0)
+        val c = cos(rad).toFloat()
+        val s = sin(rad).toFloat()
+        val dx = rawX - cx
+        val dy = rawY - cy
+        return (cx + dx * c - dy * s) to (cy + dx * s + dy * c)
     }
 
     private fun toNormalizedCoords(x: Float, y: Float): Pair<Float, Float> {
@@ -153,6 +283,8 @@ class PetView(
             lastPokeMs = now
         } else {
             if (now - lastPokeMs > 1800L) consecutivePokes = 0
+            // Show subtle orbital battery ring (and nightstand time if sideways) on background tap
+            showBatteryHudBriefly(2.8f)
         }
 
         val (nx, ny) = toNormalizedCoords(x, y)
@@ -175,17 +307,53 @@ class PetView(
         }
     }
 
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.action == MotionEvent.ACTION_SCROLL &&
+            event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)
+        ) {
+            val rawAxis = -event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            if (abs(rawAxis) > 0.001f) {
+                val now = SystemClock.elapsedRealtime()
+                val dtMs = (now - lastBezelEventMs).coerceIn(1L, 1500L)
+                lastBezelEventMs = now
+
+                val deltaRad = (rawAxis * scaledVerticalScrollFactor / 180f).coerceIn(-0.85f, 0.85f)
+                if (dtMs > 450L) {
+                    bezelRapidAccumulator *= 0.25f
+                }
+                bezelRapidAccumulator = (bezelRapidAccumulator * 0.86f + abs(deltaRad)).coerceAtMost(8f)
+
+                val triggerTickle = bezelRapidAccumulator >= 2.25f && now - lastBezelTickleMs > 2200L
+                rig.onBezelRotate(deltaRad, rapidTickle = triggerTickle)
+
+                if (triggerTickle) {
+                    lastBezelTickleMs = now
+                    bezelRapidAccumulator = 0.6f
+                    synthesizer.playBezelTickle()
+                    pulseHaptic(22L, 125)
+                    onAffectionEarned?.invoke(2, false)
+                } else {
+                    synthesizer.playBezelFollowChirp()
+                    pulseHaptic(6L, 38)
+                }
+                return true
+            }
+        }
+        return super.onGenericMotionEvent(event)
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         gestureDetector.onTouchEvent(event)
 
+        val (lx, ly) = toLocalWatchPoint(event.x, event.y)
         val now = SystemClock.elapsedRealtime()
         val minDim = min(width, height).coerceAtLeast(200).toFloat()
         val petThresholdPx = minDim * 0.11f
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                lastTouchX = event.x
-                lastTouchY = event.y
+                lastTouchX = lx
+                lastTouchY = ly
                 lastMoveTimeMs = now
                 cumulativeDragPx = 0f
                 isPettingGesture = false
@@ -193,18 +361,18 @@ class PetView(
             }
 
             MotionEvent.ACTION_MOVE -> {
-                val dx = event.x - lastTouchX
-                val dy = event.y - lastTouchY
+                val dx = lx - lastTouchX
+                val dy = ly - lastTouchY
                 val stepDist = hypot(dx, dy)
                 cumulativeDragPx += stepDist
 
                 val dtMs = (now - lastMoveTimeMs).coerceAtLeast(1L)
                 val velNorm = ((dx / dtMs) * 12f).coerceIn(-1.5f, 1.5f)
-                lastTouchX = event.x
-                lastTouchY = event.y
+                lastTouchX = lx
+                lastTouchY = ly
                 lastMoveTimeMs = now
 
-                val (nx, ny) = toNormalizedCoords(event.x, event.y)
+                val (nx, ny) = toNormalizedCoords(lx, ly)
 
                 if (!isPettingGesture && cumulativeDragPx >= petThresholdPx) {
                     isPettingGesture = true
@@ -235,6 +403,7 @@ class PetView(
                     if (wasLongPet) {
                         synthesizer.playPetBliss()
                         pulseHaptic(18L, 85)
+                        onAffectionEarned?.invoke(2, true)
                     }
                 }
                 isPettingGesture = false
@@ -251,6 +420,9 @@ class PetView(
         val nowNanos = System.nanoTime()
         val dt = if (lastFrameNanos == 0L) 0.016f else ((nowNanos - lastFrameNanos) / 1_000_000_000f)
         lastFrameNanos = nowNanos
+
+        if (gearVisibleSec > 0f) gearVisibleSec = (gearVisibleSec - dt).coerceAtLeast(0f)
+        if (batteryHudVisibleSec > 0f) batteryHudVisibleSec = (batteryHudVisibleSec - dt).coerceAtLeast(0f)
 
         rig.liveHumEnvelope = synthesizer.currentEnvelope
 
@@ -302,6 +474,18 @@ class PetView(
         val leftOpenFactor = (1f - rig.effectiveLeftUpperClose()).coerceIn(0.06f, 1f)
         val rightOpenFactor = (1f - rig.effectiveRightUpperClose()).coerceIn(0.06f, 1f)
 
+        // Apply Nightstand sideways rotation (+/-90° when docked sideways) around screen center
+        val dockRot = rig.nightstandRotDeg.value
+        val rotatedDock = abs(dockRot) > 0.2f
+        if (rotatedDock) {
+            canvas.save()
+            canvas.rotate(dockRot, w * 0.5f, h * 0.5f)
+        }
+
+        // 1. Subtle upward charging energy sparks behind/into the eyes
+        updateAndDrawEnergySparks(canvas, dt, w, h, minDim, leftCx, leftCy, rightCx, rightCy, eyeColor)
+
+        // 2. Expressive eyes + soft radial glow + heart/hum pulse
         canvas.save()
         canvas.rotate(rig.headTiltDeg.value, centerX, centerY)
 
@@ -326,10 +510,35 @@ class PetView(
             happyArc = maxOf(rig.rightHappyArc.value, rig.lowerFlatSquint.value * 0.8f)
         )
 
+        // 3. Cute thermal alert sweat drop if wireless puck gets warm (>=39.5°C)
+        if (rig.overheatBlend.value > 0.12f) {
+            drawThermalSweatDrop(canvas, rightEyeRect, minDim, rig.overheatBlend.value)
+        }
+
+        // 4. Progressive Bond star sparkles (✦) at Bond Lv.2+
+        if (rig.showBondSparkles) {
+            drawBondStarSparkles(canvas, leftEyeRect, rightEyeRect, minDim, eyeColor)
+        }
+
         canvas.restore()
 
+        // 5. On-demand minimal orbital battery arc + Nightstand digital clock
+        if (batteryHudVisibleSec > 0.01f) {
+            drawBatteryOrbitalHud(canvas, w, h, minDim, eyeColor)
+        }
+
+        // 6. Temporary 12h Settings gear pill (fades out cleanly to #000000)
+        if (gearVisibleSec > 0.01f) {
+            drawSettingsGearButton(canvas, w, minDim, eyeColor)
+        }
+
+        // 7. First-time setup banner if opened manually without overlay permission
         if (showOverlayHint) {
             drawOverlaySetupHint(canvas, w, h, minDim)
+        }
+
+        if (rotatedDock) {
+            canvas.restore()
         }
 
         postInvalidateOnAnimation()
@@ -344,8 +553,8 @@ class PetView(
         openFactor: Float
     ) {
         if (radius <= 2f) return
-        val humBoost = 1f + rig.liveHumEnvelope * 0.35f
-        val alpha = (52f * openFactor * rig.brightnessDim.value * humBoost).toInt().coerceIn(0, 110)
+        val humAndHeartBoost = 1f + rig.liveHumEnvelope * 0.35f + rig.heartBeatPulse * 0.24f
+        val alpha = (52f * openFactor * rig.brightnessDim.value * humAndHeartBoost).toInt().coerceIn(0, 120)
         val centerGlow = Color.argb(
             alpha,
             Color.red(eyeColor),
@@ -355,18 +564,14 @@ class PetView(
         glowPaint.shader = RadialGradient(
             cx,
             cy,
-            radius * humBoost,
+            radius * humAndHeartBoost,
             intArrayOf(centerGlow, Color.TRANSPARENT),
             floatArrayOf(0.15f, 1f),
             Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(cx, cy, radius * humBoost, glowPaint)
+        canvas.drawCircle(cx, cy, radius * humAndHeartBoost, glowPaint)
     }
 
-    /**
-     * Pure vector boolean sculpting (Path.Op.DIFFERENCE) — zero offscreen layers,
-     * zero PorterDuff blending, and zero flat rectangular chops!
-     */
     private fun drawSingleExpressiveEye(
         canvas: Canvas,
         rect: RectF,
@@ -383,7 +588,6 @@ class PetView(
         eyePath.reset()
         eyePath.addRoundRect(rect, cornerRadius, cornerRadius, Path.Direction.CW)
 
-        // 1. Subtract curved upper eyelid from this eye's path only
         if (upperClose > 0.008f || abs(upperSlope) > 0.025f) {
             val c = upperClose.coerceIn(0f, 0.94f)
             val closedY = rect.top + c * h
@@ -407,7 +611,6 @@ class PetView(
             }
         }
 
-        // 2. Subtract smooth oval lower eyelid -> happy crescent arc (◠)
         if (happyArc > 0.01f) {
             val arcPush = happyArc.coerceIn(0f, 0.84f) * h * 0.74f
             tempRect.set(
@@ -426,17 +629,285 @@ class PetView(
         }
     }
 
+    private fun updateAndDrawEnergySparks(
+        canvas: Canvas,
+        dt: Float,
+        w: Float,
+        h: Float,
+        minDim: Float,
+        leftCx: Float,
+        leftCy: Float,
+        rightCx: Float,
+        rightCy: Float,
+        eyeColor: Int
+    ) {
+        val shouldSpawn = energySparksEnabled &&
+            isChargingNow &&
+            !rig.isBatteryFull &&
+            rig.mood != EyeRig.Mood.SLEEPY_DOZE &&
+            rig.mood != EyeRig.Mood.GOODBYE
+
+        if (shouldSpawn) {
+            sparkSpawnTimer -= dt
+            if (sparkSpawnTimer <= 0f) {
+                sparkSpawnTimer = if (rig.mood == EyeRig.Mood.EATING_ENERGY) 0.11f else 0.28f
+                val slot = sparkActive.indexOfFirst { !it }
+                if (slot >= 0) {
+                    sparkActive[slot] = true
+                    sparkNormX[slot] = (Random.nextFloat() - 0.5f) * 0.32f
+                    sparkNormY[slot] = 0.46f
+                    sparkPhase[slot] = Random.nextFloat() * 6.28f
+                    sparkLife[slot] = 0f
+                    sparkMaxLife[slot] = if (rig.mood == EyeRig.Mood.EATING_ENERGY) 0.75f else 1.25f
+                    sparkToLeftEye[slot] = Random.nextBoolean()
+                }
+            }
+        }
+
+        val cr = Color.red(eyeColor)
+        val cg = Color.green(eyeColor)
+        val cb = Color.blue(eyeColor)
+
+        for (i in 0 until MAX_SPARKS) {
+            if (!sparkActive[i]) continue
+            sparkLife[i] += dt
+            val p = (sparkLife[i] / sparkMaxLife[i]).coerceIn(0f, 1f)
+            if (p >= 1f) {
+                sparkActive[i] = false
+                continue
+            }
+
+            val startX = w * 0.5f + sparkNormX[i] * minDim
+            val startY = h * 0.5f + sparkNormY[i] * minDim
+            val destX = if (sparkToLeftEye[i]) leftCx else rightCx
+            val destY = if (sparkToLeftEye[i]) leftCy else rightCy
+
+            val smoothP = p * p * (3f - 2f * p)
+            val sway = sin(p * PI.toFloat() * 2f + sparkPhase[i]) * (1f - p) * minDim * 0.045f
+            val sx = lerp(startX, destX, smoothP) + sway
+            val sy = lerp(startY, destY, smoothP)
+
+            val fade = sin(p * PI.toFloat()).coerceIn(0f, 1f)
+            val radius = minDim * (0.014f * (1f - p * 0.35f))
+            val alpha = (175f * fade * rig.brightnessDim.value).toInt().coerceIn(0, 220)
+
+            fxPaint.color = Color.argb(alpha, minOf(255, cr + 45), minOf(255, cg + 45), minOf(255, cb + 45))
+            canvas.drawCircle(sx, sy, radius, fxPaint)
+        }
+    }
+
+    private fun drawThermalSweatDrop(
+        canvas: Canvas,
+        rightRect: RectF,
+        minDim: Float,
+        blend: Float
+    ) {
+        val cycle = (rig.totalTimeSec * 0.75f) % 1f
+        val dropSlide = cycle * minDim * 0.055f
+        val fade = sin(cycle * PI.toFloat()).coerceIn(0f, 1f) * blend.coerceIn(0f, 1f)
+        if (fade <= 0.05f) return
+
+        val cx = rightRect.right + minDim * 0.036f
+        val topY = rightRect.top - minDim * 0.015f + dropSlide
+        val r = minDim * 0.022f
+
+        fxPath.reset()
+        fxPath.moveTo(cx, topY - r * 1.45f)
+        fxPath.quadTo(cx + r * 1.15f, topY, cx + r * 0.85f, topY + r * 0.55f)
+        fxPath.quadTo(cx, topY + r * 1.25f, cx - r * 0.85f, topY + r * 0.55f)
+        fxPath.quadTo(cx - r * 1.15f, topY, cx, topY - r * 1.45f)
+        fxPath.close()
+
+        fxPaint.color = Color.argb((205f * fade).toInt().coerceIn(0, 230), 135, 232, 255)
+        canvas.drawPath(fxPath, fxPaint)
+    }
+
+    private fun drawBondStarSparkles(
+        canvas: Canvas,
+        leftRect: RectF,
+        rightRect: RectF,
+        minDim: Float,
+        eyeColor: Int
+    ) {
+        val t = rig.totalTimeSec
+        drawFourPointStar(
+            canvas = canvas,
+            cx = leftRect.left - minDim * 0.035f,
+            cy = leftRect.top - minDim * 0.025f,
+            size = minDim * 0.034f * (0.65f + 0.35f * abs(sin(t * 5.2f))),
+            color = Color.argb(215, 255, 245, 175)
+        )
+        drawFourPointStar(
+            canvas = canvas,
+            cx = rightRect.right + minDim * 0.038f,
+            cy = rightRect.top - minDim * 0.018f,
+            size = minDim * 0.038f * (0.65f + 0.35f * abs(cos(t * 4.7f))),
+            color = Color.argb(225, 255, 250, 200)
+        )
+        if (rig.bondLevel >= 3) {
+            drawFourPointStar(
+                canvas = canvas,
+                cx = (leftRect.centerX() + rightRect.centerX()) * 0.5f,
+                cy = minOf(leftRect.top, rightRect.top) - minDim * 0.065f,
+                size = minDim * 0.030f * (0.6f + 0.4f * abs(sin(t * 6.4f + 1f))),
+                color = Color.argb(
+                    210,
+                    minOf(255, Color.red(eyeColor) + 60),
+                    minOf(255, Color.green(eyeColor) + 60),
+                    minOf(255, Color.blue(eyeColor) + 60)
+                )
+            )
+        }
+    }
+
+    private fun drawFourPointStar(canvas: Canvas, cx: Float, cy: Float, size: Float, color: Int) {
+        if (size <= 1f) return
+        val inner = size * 0.26f
+        fxPath.reset()
+        fxPath.moveTo(cx, cy - size)
+        fxPath.quadTo(cx + inner, cy - inner, cx + size, cy)
+        fxPath.quadTo(cx + inner, cy + inner, cx, cy + size)
+        fxPath.quadTo(cx - inner, cy + inner, cx - size, cy)
+        fxPath.quadTo(cx - inner, cy - inner, cx, cy - size)
+        fxPath.close()
+        fxPaint.color = color
+        canvas.drawPath(fxPath, fxPaint)
+    }
+
+    private fun drawBatteryOrbitalHud(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        minDim: Float,
+        eyeColor: Int
+    ) {
+        val fade = (batteryHudVisibleSec / 0.55f).coerceIn(0f, 1f) * rig.brightnessDim.value
+        val cr = Color.red(eyeColor)
+        val cg = Color.green(eyeColor)
+        val cb = Color.blue(eyeColor)
+
+        if (showBatteryRingSetting) {
+            val inset = minDim * 0.028f
+            arcRect.set(
+                (w - minDim) * 0.5f + inset,
+                (h - minDim) * 0.5f + inset,
+                (w + minDim) * 0.5f - inset,
+                (h + minDim) * 0.5f - inset
+            )
+            arcPaint.strokeWidth = minDim * 0.015f
+
+            // Subtle background track
+            arcPaint.color = Color.argb((34f * fade).toInt().coerceIn(0, 60), cr, cg, cb)
+            canvas.drawArc(arcRect, 0f, 360f, false, arcPaint)
+
+            // Active battery arc sweeping from 12 o'clock (-90°)
+            val sweep = 360f * (batteryPct.coerceIn(0, 100) / 100f)
+            arcPaint.color = Color.argb((195f * fade).toInt().coerceIn(0, 235), cr, cg, cb)
+            canvas.drawArc(arcRect, -90f, sweep, false, arcPaint)
+
+            // Crisp minimal percentage caption near 6h
+            hudTextPaint.textSize = minDim * 0.052f
+            hudTextPaint.color = Color.argb((205f * fade).toInt().coerceIn(0, 235), 220, 245, 255)
+            val bolt = if (isChargingNow) " ⚡" else ""
+            canvas.drawText(
+                "$batteryPct%$bolt",
+                w * 0.5f,
+                h - minDim * 0.068f,
+                hudTextPaint
+            )
+        }
+
+        // Minimal Nightstand digital clock when docked sideways at 90°
+        if (isSidewaysNightstand) {
+            val timeStr = try {
+                LocalTime.now().format(TIME_FORMATTER)
+            } catch (_: Throwable) {
+                ""
+            }
+            if (timeStr.isNotEmpty()) {
+                hudTextPaint.textSize = minDim * 0.082f
+                hudTextPaint.color = Color.argb((195f * fade).toInt().coerceIn(0, 225), cr, cg, cb)
+                canvas.drawText(
+                    timeStr,
+                    w * 0.5f,
+                    minDim * 0.225f,
+                    hudTextPaint
+                )
+            }
+        }
+    }
+
+    private fun drawSettingsGearButton(
+        canvas: Canvas,
+        w: Float,
+        minDim: Float,
+        eyeColor: Int
+    ) {
+        val fade = (gearVisibleSec / 0.65f).coerceIn(0f, 1f)
+        val cx = w * 0.5f
+        val cy = minDim * 0.098f
+        val btnRadius = minDim * 0.056f
+        val hitPad = minDim * 0.032f
+        gearHitRect.set(cx - btnRadius - hitPad, cy - btnRadius - hitPad, cx + btnRadius + hitPad, cy + btnRadius + hitPad)
+
+        // Subtle dark translucent pill
+        fxPaint.color = Color.argb((88f * fade).toInt().coerceIn(0, 120), 28, 36, 46)
+        canvas.drawCircle(cx, cy, btnRadius, fxPaint)
+
+        // Crisp vector gear icon (ring + 6 teeth)
+        val iconAlpha = (185f * fade).toInt().coerceIn(0, 220)
+        gearStrokePaint.color = Color.argb(
+            iconAlpha,
+            minOf(255, Color.red(eyeColor) + 55),
+            minOf(255, Color.green(eyeColor) + 55),
+            minOf(255, Color.blue(eyeColor) + 55)
+        )
+        gearStrokePaint.strokeWidth = minDim * 0.0085f
+
+        val innerR = btnRadius * 0.34f
+        val outerToothR = btnRadius * 0.56f
+        canvas.drawCircle(cx, cy, innerR, gearStrokePaint)
+        for (k in 0 until 6) {
+            val ang = (k * PI / 3.0)
+            val cosA = cos(ang).toFloat()
+            val sinA = sin(ang).toFloat()
+            canvas.drawLine(
+                cx + cosA * (innerR * 1.05f),
+                cy + sinA * (innerR * 1.05f),
+                cx + cosA * outerToothR,
+                cy + sinA * outerToothR,
+                gearStrokePaint
+            )
+        }
+    }
+
     private fun computeEyeColor(): Int {
-        // Signature Ice Cyan: #5CF4FF
-        var r = 92f
-        var g = 244f
-        var b = 255f
+        val baseInt = eyeTheme.resolveBaseColor(batteryPct)
+        val warmInt = eyeTheme.resolveWarmColor(batteryPct)
+
+        var r = Color.red(baseInt).toFloat()
+        var g = Color.green(baseInt).toFloat()
+        var b = Color.blue(baseInt).toFloat()
 
         val warm = rig.warmthBlend.value.coerceIn(0f, 1f)
         if (warm > 0.001f) {
-            r = lerp(r, 125f, warm)
-            g = lerp(g, 255f, warm)
-            b = lerp(b, 214f, warm)
+            r = lerp(r, Color.red(warmInt).toFloat(), warm)
+            g = lerp(g, Color.green(warmInt).toFloat(), warm)
+            b = lerp(b, Color.blue(warmInt).toFloat(), warm)
+        }
+
+        val hungry = rig.hungryBlend.value.coerceIn(0f, 1f)
+        if (hungry > 0.001f) {
+            r = lerp(r, 255f, hungry)
+            g = lerp(g, 148f, hungry)
+            b = lerp(b, 77f, hungry)
+        }
+
+        val overheat = rig.overheatBlend.value.coerceIn(0f, 1f)
+        if (overheat > 0.001f) {
+            r = lerp(r, 255f, overheat)
+            g = lerp(g, 108f, overheat)
+            b = lerp(b, 92f, overheat)
         }
 
         val lullaby = rig.lullabyBlend.value.coerceIn(0f, 1f)
@@ -476,7 +947,7 @@ class PetView(
     }
 
     private fun drawOverlaySetupHint(canvas: Canvas, w: Float, h: Float, minDim: Float) {
-        hintPaint.textSize = minDim * 0.052f
+        hintPaint.textSize = minDim * 0.050f
         val pillW = minDim * 0.56f
         val pillH = minDim * 0.11f
         val top = h - minDim * 0.18f
@@ -491,6 +962,7 @@ class PetView(
     }
 
     fun pulseHaptic(durationMs: Long, amplitude: Int) {
+        if (!hapticsEnabled) return
         try {
             val v = vibrator ?: return
             if (!v.hasVibrator()) return

@@ -11,8 +11,8 @@ android {
         applicationId = "com.chargy.pet"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     buildTypes {
@@ -36,5 +36,6 @@ android {
 }
 
 dependencies {
-    // Pure Android SDK + Kotlin stdlib: fast build, tiny APK (~1.5 MB), zero dependency bloat on Galaxy Watch
+    // Lightweight Wear OS Watch Face Complication data source API (everything else is pure Android SDK + Kotlin stdlib)
+    implementation("androidx.wear.watchface:watchface-complications-data-source:1.2.1")
 }

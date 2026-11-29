@@ -51,7 +51,7 @@ fi
 
 echo "Using device: $TARGET_SERIAL"
 
-echo "[1/4] Installing Chargy with microphone and notification permissions (-g)..."
+echo "[1/4] Installing Chargy with microphone, body sensors, and notification permissions (-g)..."
 adb -s "$TARGET_SERIAL" install -r -g "$APK_PATH"
 
 echo "[2/4] Granting screen overlay permission (auto-open when placed on charger)..."

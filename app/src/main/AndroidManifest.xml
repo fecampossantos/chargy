@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Wear OS feature (required=false so it also runs on phones/tablets for easy testing, while natively targeting Galaxy Watch) -->
+    <!-- Wear OS & optional sensor features (required=false so it also runs on phones/tablets for easy testing) -->
     <uses-feature android:name="android.hardware.type.watch" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.sensor.heartrate" android:required="false" />
+    <uses-feature android:name="android.hardware.sensor.light" android:required="false" />
 
-    <!-- Permissions for charging monitor, auto-popup on Galaxy Watch, voice listening, and subtle purr haptics -->
+    <!-- Permissions for charging monitor, auto-popup, voice/sing-along, purr haptics, and wrist heart-rate sync -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -14,6 +16,7 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.BODY_SENSORS" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
@@ -42,7 +45,16 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="true"
+            android:label="@string/settings_title"
+            android:theme="@style/Theme.Chargy.Settings" />
 
         <!-- Background watcher service to detect magnetic charger connect/disconnect on Wear OS -->
         <service
@@ -67,7 +79,25 @@
             </intent-filter>
         </service>
 
-        <!-- Starts the watcher automatically on watch boot or APK update -->
+        <!-- Wear OS Watch Face Complication displaying Chargy's eyes & battery mood -->
+        <service
+            android:name=".complication.ChargyComplicationService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_pet"
+            android:label="@string/complication_label"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter>
+                <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+            </intent-filter>
+            <meta-data
+                android:name="android.support.wearable.complications.SUPPORTED_TYPES"
+                android:value="SMALL_IMAGE,SHORT_TEXT,RANGED_VALUE" />
+            <meta-data
+                android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
+                android:value="600" />
+        </service>
+
+        <!-- Starts the watcher automatically on watch boot or APK update (when Auto-open is enabled) -->
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"

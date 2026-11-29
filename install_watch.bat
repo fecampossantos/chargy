@@ -76,7 +76,7 @@ if not "!WATCH_TID!"=="" (
 for /f "delims=" %%M in ('adb %ADB_TARGET% shell getprop ro.product.model 2^>nul') do set DEVICE_MODEL=%%M
 echo Installing on device: !DEVICE_MODEL! (%ADB_TARGET%)
 
-echo [1/4] Installing Chargy with microphone and notification permissions (-g)...
+echo [1/4] Installing Chargy with microphone, body sensors, and notification permissions (-g)...
 adb %ADB_TARGET% install -r -g "%APK_PATH%"
 if errorlevel 1 exit /b 1
 

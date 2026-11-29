@@ -67,8 +67,18 @@ class HummingSynthesizer {
     @Volatile
     private var envFrames: FloatArray = FloatArray(0)
 
+    @Volatile
+    var soundEnabled: Boolean = true
+
+    @Volatile
+    var quietModeActive: Boolean = false
+
+    @Volatile
+    var bondLevel: Int = 1
+
     private var lastPurrAtMs: Long = 0L
     private var lastLullabyAtMs: Long = 0L
+    private var lastBezelChirpMs: Long = 0L
     private var petVariationIdx = 0
     private var tapVariationIdx = 0
     private var lullabyIdx = 0
@@ -114,13 +124,20 @@ class HummingSynthesizer {
         masterGain: Float = 0.96f,
         skipIfBusy: Boolean = false
     ) {
+        if (!soundEnabled) return
         if (synthThread == null) start()
         if (skipIfBusy && isHumming) return
+
+        val effectiveGain = if (quietModeActive) {
+            (masterGain * 0.36f).coerceIn(0.12f, 0.45f)
+        } else {
+            masterGain
+        }
 
         synthHandler?.let { handler ->
             handler.removeCallbacksAndMessages(null)
             handler.post {
-                renderAndPlayStatic(syllables, masterGain)
+                renderAndPlayStatic(syllables, effectiveGain)
             }
         }
     }
@@ -131,9 +148,21 @@ class HummingSynthesizer {
 
     /**
      * Unmistakable cheerful "Mm-Hiii~!!" greeting when Chargy appears!
-     * Uses O -> I formant glide for a bright, welcoming greeting contour.
+     * Uses O -> I formant glide for a bright, welcoming greeting contour,
+     * plus an extra star-harmony sparkle once Bond Level >= 3 is unlocked.
      */
     fun playAppear() {
+        if (bondLevel >= 3 && Random.nextBoolean()) {
+            playPhrase(
+                listOf(
+                    Syllable(392f, 440f, durationMs = 95, startVowel = Vowel.HUM, endVowel = Vowel.OO, dipAfterMs = 24, dipFloor = 0.22f),
+                    Syllable(494f, 587f, durationMs = 115, startVowel = Vowel.OO, endVowel = Vowel.AA, dipAfterMs = 24, dipFloor = 0.25f),
+                    Syllable(659f, 880f, 784f, 340, Vowel.II, Vowel.II, vibratoDepth = 0.022f, vibratoHz = 6.4f)
+                ),
+                masterGain = 0.98f
+            )
+            return
+        }
         playPhrase(
             listOf(
                 // Quick bouncy pickup "Mm-"
@@ -597,6 +626,152 @@ class HummingSynthesizer {
             ),
             masterGain = 0.72f
         )
+    }
+
+    /** Morning stretch & big cute yawn ("uuu-aaaaah-mmm... hii!") for 06:00-09:30 wake-ups */
+    fun playMorningYawn() {
+        playPhrase(
+            listOf(
+                Syllable(320f, 560f, 470f, 420, Vowel.UU, Vowel.AA, vibratoDepth = 0.016f, dipAfterMs = 35, dipFloor = 0.25f),
+                Syllable(540f, 275f, 390f, 480, Vowel.AA, Vowel.HUM, vibratoDepth = 0.014f, dipAfterMs = 90, dipFloor = 0.08f),
+                Syllable(440f, 640f, 550f, 210, Vowel.OO, Vowel.II, vibratoDepth = 0.020f)
+            ),
+            masterGain = 0.90f
+        )
+    }
+
+    /** Soft whispered greeting for late-night quiet hours */
+    fun playQuietNightHello() {
+        playPhrase(
+            listOf(
+                Syllable(310f, 355f, durationMs = 150, startVowel = Vowel.HUM, endVowel = Vowel.OO, dipAfterMs = 35, dipFloor = 0.22f),
+                Syllable(370f, 445f, 415f, 320, Vowel.OO, Vowel.HUM, vibratoDepth = 0.014f)
+            ),
+            masterGain = 0.62f
+        )
+    }
+
+    /** Tired, droopy low-battery (<20%) hungry sigh when opened manually off-charger */
+    fun playHungrySigh() {
+        playPhrase(
+            listOf(
+                Syllable(380f, 290f, 330f, 260, Vowel.UU, Vowel.OO, dipAfterMs = 45, dipFloor = 0.14f),
+                Syllable(305f, 220f, 255f, 460, Vowel.OO, Vowel.HUM, vibratoDepth = 0.018f, vibratoHz = 4.6f)
+            ),
+            masterGain = 0.84f
+        )
+    }
+
+    /** Delighted "nom-nom-nom-aaah~!" energy feeding sound when snapping onto the charger! */
+    fun playEnergyNomNom() {
+        playPhrase(
+            listOf(
+                Syllable(370f, 450f, durationMs = 105, startVowel = Vowel.OO, endVowel = Vowel.AA, dipAfterMs = 26, dipFloor = 0.14f),
+                Syllable(410f, 495f, durationMs = 105, startVowel = Vowel.OO, endVowel = Vowel.AA, dipAfterMs = 26, dipFloor = 0.14f),
+                Syllable(455f, 545f, durationMs = 110, startVowel = Vowel.OO, endVowel = Vowel.AA, dipAfterMs = 30, dipFloor = 0.16f),
+                Syllable(560f, 740f, 680f, 340, Vowel.AA, Vowel.II, vibratoDepth = 0.022f)
+            ),
+            masterGain = 0.96f
+        )
+    }
+
+    /** Warm tired "pheeew~" sigh if wireless charging puck gets warm */
+    fun playOverheatPhew() {
+        playPhrase(
+            listOf(
+                Syllable(510f, 295f, 380f, 480, Vowel.EE, Vowel.UU, vibratoDepth = 0.016f)
+            ),
+            masterGain = 0.82f,
+            skipIfBusy = true
+        )
+    }
+
+    /** Short curious chirp while tracking slow rotary bezel movement */
+    fun playBezelFollowChirp() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastBezelChirpMs < 920L) return
+        lastBezelChirpMs = now
+        val base = 430f + Random.nextFloat() * 140f
+        playPhrase(
+            listOf(
+                Syllable(base, base * 1.24f, durationMs = 115, startVowel = Vowel.OO, endVowel = Vowel.II)
+            ),
+            masterGain = 0.78f,
+            skipIfBusy = true
+        )
+    }
+
+    /** Bubbly tickle giggle when user spins the Galaxy Watch bezel rapidly! */
+    fun playBezelTickle() {
+        playPhrase(
+            listOf(
+                Syllable(520f, 600f, durationMs = 85, startVowel = Vowel.II, dipAfterMs = 22, dipFloor = 0.12f),
+                Syllable(580f, 670f, durationMs = 85, startVowel = Vowel.EE, dipAfterMs = 22, dipFloor = 0.12f),
+                Syllable(630f, 730f, durationMs = 85, startVowel = Vowel.II, dipAfterMs = 22, dipFloor = 0.12f),
+                Syllable(690f, 840f, 790f, 260, Vowel.II, Vowel.AA, vibratoDepth = 0.028f, vibratoHz = 8.0f)
+            ),
+            masterGain = 0.95f
+        )
+    }
+
+    /** Wide-eyed "oooooh~?!" when ambient room light suddenly turns off */
+    fun playDarkSurprise() {
+        playPhrase(
+            listOf(
+                Syllable(360f, 590f, 490f, 390, Vowel.UU, Vowel.OO, vibratoDepth = 0.018f)
+            ),
+            masterGain = 0.86f
+        )
+    }
+
+    /** Dazzled "eep-mm!" squint when bright light suddenly hits the watch */
+    fun playBrightSquint() {
+        playPhrase(
+            listOf(
+                Syllable(680f, 510f, durationMs = 120, startVowel = Vowel.II, endVowel = Vowel.EE, dipAfterMs = 24, dipFloor = 0.15f),
+                Syllable(460f, 380f, durationMs = 160, startVowel = Vowel.HUM)
+            ),
+            masterGain = 0.88f
+        )
+    }
+
+    /**
+     * "Sing Along" melody & whistle imitation!
+     * Transposes the user's hummed or whistled musical contour into Chargy's sweet vocal range
+     * while preserving exact musical pitch intervals.
+     */
+    fun playImitatedMelody(notes: List<VoiceListener.MelodyNote>) {
+        if (notes.isEmpty()) return
+        val avgHz = notes.map { it.pitchHz }.average().toFloat().coerceAtLeast(100f)
+        // Octave-shift so average note lands cleanly around Chargy's ~520Hz vocal sweet spot
+        var scale = 1f
+        while (avgHz * scale < 370f) scale *= 2f
+        while (avgHz * scale > 740f) scale *= 0.5f
+
+        val singingVowels = arrayOf(Vowel.OO, Vowel.AA, Vowel.II, Vowel.EE)
+        val syllables = ArrayList<Syllable>(notes.size)
+        for (i in notes.indices) {
+            val n = notes[i]
+            val targetHz = (n.pitchHz * scale).coerceIn(280f, 1180f)
+            val isLast = i == notes.lastIndex
+            val vStart = singingVowels[i % singingVowels.size]
+            val vEnd = if (isLast) Vowel.II else vStart
+            syllables.add(
+                Syllable(
+                    startHz = targetHz * 0.985f,
+                    midHz = targetHz * (if (isLast) 1.03f else 1.0f),
+                    endHz = targetHz,
+                    durationMs = if (isLast) (n.durationMs + 90).coerceIn(200, 560) else n.durationMs.coerceIn(115, 420),
+                    startVowel = vStart,
+                    endVowel = vEnd,
+                    vibratoDepth = if (isLast) 0.022f else 0.015f,
+                    vibratoHz = 5.8f,
+                    dipAfterMs = if (isLast) 0 else 28,
+                    dipFloor = 0.18f
+                )
+            )
+        }
+        playPhrase(syllables, masterGain = 0.96f)
     }
 
     // =========================================================================
